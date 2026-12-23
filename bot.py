@@ -1,4 +1,5 @@
 import random
+import re
 import discord
 from discord.ext import commands
 from datetime import datetime
@@ -37,10 +38,8 @@ def salvar_json(caminho, dados):
 # ================== EMOJIS NEUTROS ==================
 EMOJIS = {
     "aura":   "✨",
-    "heart":  "⚠️",
     "laugh":  "💬",
     "rage":   "⚠️",
-    "soviet": "✨",
     "think":  "💬",
 }
 
@@ -216,17 +215,25 @@ async def on_message(message):
 
     await bot.process_commands(message)
 
+# ================== RESPOSTAS ! E / ==================
+async def responder(ctx, *args, **kwargs):
+    """No "/" é preciso usar respond(), senão o Discord diz que o app não respondeu."""
+    if isinstance(ctx, discord.ApplicationContext):
+        return await ctx.respond(*args, **kwargs)
+    return await ctx.send(*args, **kwargs)
+
 # ================== COMANDOS DE MODERAÇÃO ==================
 @bot.command()
 @commands.has_permissions(kick_members=True)
 async def kick(ctx, member: discord.Member, *, motivo="Violação das regras do servidor."):
     await member.kick(reason=motivo)
     await log_status(f"👢 **KICK:** {member.name} (ID: {member.id}) por {ctx.author.name}. Motivo: {motivo}")
-    await ctx.send(f"✨ **{member.display_name}** foi removido do servidor. Motivo: {motivo}")
+    await responder(ctx, f"✨ **{member.display_name}** foi removido do servidor. Motivo: {motivo}")
 
 @bot.slash_command(name="kick", description="Expulsa um membro do servidor")
 @commands.has_permissions(kick_members=True)
 async def slash_kick(ctx: discord.ApplicationContext, membro: discord.Member, motivo: str = "Violação das regras do servidor."):
+    await ctx.defer()
     await kick(ctx, membro, motivo=motivo)
 
 @bot.command()
@@ -234,11 +241,12 @@ async def slash_kick(ctx: discord.ApplicationContext, membro: discord.Member, mo
 async def ban(ctx, member: discord.Member, *, motivo="Violação das regras do servidor."):
     await member.ban(reason=motivo)
     await log_status(f"⚖️ **BAN:** {member.name} (ID: {member.id}) por {ctx.author.name}. Motivo: {motivo}")
-    await ctx.send(f"⚖️ **{member.display_name}** foi banido. A ação foi registrada. Motivo: {motivo} {EMOJIS['rage']}")
+    await responder(ctx, f"⚖️ **{member.display_name}** foi banido. A ação foi registrada. Motivo: {motivo} {EMOJIS['rage']}")
 
 @bot.slash_command(name="ban", description="Bane um membro permanentemente")
 @commands.has_permissions(ban_members=True)
 async def slash_ban(ctx: discord.ApplicationContext, membro: discord.Member, motivo: str = "Violação das regras do servidor."):
+    await ctx.defer()
     await ban(ctx, membro, motivo=motivo)
 
 @bot.command()
@@ -247,35 +255,43 @@ async def unban(ctx, user_id: int):
     try:
         usuario = await bot.fetch_user(user_id)
     except discord.NotFound:
-        return await ctx.send("❌ Não achei nenhum usuário com esse ID.")
+        return await responder(ctx, "❌ Não achei nenhum usuário com esse ID.")
 
     try:
         await ctx.guild.unban(usuario, reason=f"Unban solicitado por {ctx.author.name}")
     except discord.NotFound:
-        return await ctx.send("❌ Esse usuário não está banido neste servidor.")
+        return await responder(ctx, "❌ Esse usuário não está banido neste servidor.")
     except discord.Forbidden:
-        return await ctx.send(f"❌ Não tenho permissão pra desbanir. {EMOJIS['rage']}")
+        return await responder(ctx, f"❌ Não tenho permissão pra desbanir. {EMOJIS['rage']}")
 
     await log_status(f"♻️ **UNBAN:** {usuario} (ID: {usuario.id}) desbanido por {ctx.author.name}")
-    await ctx.send(f"♻️ **{usuario}** foi desbanido(a) e pode voltar pro servidor! {EMOJIS['aura']}")
+    await responder(ctx, f"♻️ **{usuario}** foi desbanido(a) e pode voltar pro servidor! {EMOJIS['aura']}")
 
 @bot.slash_command(name="unban", description="Desbane um usuário pelo ID (Apenas ADM)")
 @commands.has_permissions(ban_members=True)
 async def slash_unban(ctx: discord.ApplicationContext, user_id: str):
+    await ctx.defer()
+    if not user_id.strip().isdigit():
+        return await ctx.respond("❌ O ID precisa ter só números.")
     await unban(ctx, int(user_id))
 
 @bot.command()
 @commands.has_permissions(manage_messages=True)
 async def clear(ctx, quantidade: int):
     if quantidade <= 0:
-        return await ctx.send("Como vou devorar 0 mensagens? Ta bebendo água de ar condicionado?")
-    deleted = await ctx.channel.purge(limit=quantidade + 1)
-    await log_status(f"🧹 **CLEAR:** {len(deleted)-1} mensagens limpas por {ctx.author.name} em #{ctx.channel.name}")
-    await ctx.send(f"💬 Mensagens removidas. O canal está limpo. ({len(deleted)-1} apagadas)", delete_after=5)
+        return await responder(ctx, "Como vou devorar 0 mensagens? Ta bebendo água de ar condicionado?")
+    slash = isinstance(ctx, discord.ApplicationContext)
+    extra = 0 if slash else 1  # a própria mensagem "!clear"
+    deleted = await ctx.channel.purge(limit=quantidade + extra)
+    apagadas = len(deleted) - extra
+    await log_status(f"🧹 **CLEAR:** {apagadas} mensagens limpas por {ctx.author.name} em #{ctx.channel.name}")
+    opcoes = {} if slash else {"delete_after": 5}
+    await responder(ctx, f"💬 Mensagens removidas. O canal está limpo. ({apagadas} apagadas)", **opcoes)
 
 @bot.slash_command(name="clear", description="Limpa N mensagens do canal")
 @commands.has_permissions(manage_messages=True)
 async def slash_clear(ctx: discord.ApplicationContext, quantidade: int):
+    await ctx.defer(ephemeral=True)  # só quem usou vê a confirmação
     await clear(ctx, quantidade)
 
 @bot.command()
@@ -287,11 +303,12 @@ async def automod(ctx):
     embed.add_field(name="👢 Kick após", value=f"`{AUTOMOD_CANAIS_KICK}` canais diferentes", inline=True)
     embed.add_field(name="⏳ Duração do mute", value=f"`{AUTOMOD_DURACAO_MUTE // 60}` minutos", inline=True)
     embed.set_footer(text="Edite as constantes AUTOMOD_* no código pra ajustar.")
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="automod", description="Exibe configurações do AutoMod (Apenas ADM)")
 @commands.has_permissions(administrator=True)
 async def slash_automod(ctx: discord.ApplicationContext):
+    await ctx.defer()
     await automod(ctx)
 
 # ================== CONFIG DO SERVIDOR ==================
@@ -299,16 +316,17 @@ async def slash_automod(ctx: discord.ApplicationContext):
 @commands.has_permissions(administrator=True)
 async def prefixo(ctx, novo: str = None):
     if not novo:
-        return await ctx.send(f"O prefixo atual é `{bot.command_prefix}`. Use `!prefixo [novo]` pra trocar.")
+        return await responder(ctx, f"O prefixo atual é `{bot.command_prefix}`. Use `!prefixo [novo]` pra trocar.")
     if len(novo) > 5:
-        return await ctx.send("Prefixo muito longo, choom. Máximo 5 caracteres.")
+        return await responder(ctx, "Prefixo muito longo, choom. Máximo 5 caracteres.")
     bot.command_prefix = novo
     await log_status(f"🔧 **PREFIXO:** Trocado para `{novo}` por {ctx.author.name} em {ctx.guild.name}")
-    await ctx.send(f"✅ Prefixo updated para `{novo}` neste servidor!")
+    await responder(ctx, f"✅ Prefixo updated para `{novo}` neste servidor!")
 
 @bot.slash_command(name="prefixo", description="Muda o prefixo do bot (Apenas ADM)")
 @commands.has_permissions(administrator=True)
 async def slash_prefixo(ctx: discord.ApplicationContext, novo: str):
+    await ctx.defer()
     await prefixo(ctx, novo)
 
 @bot.command()
@@ -319,11 +337,12 @@ async def setwelcome(ctx, canal: discord.TextChannel = None):
     config["canal_boas_vindas"] = canal.id
     salvar_config(ctx.guild.id, config)
     await log_status(f"📌 **SETWELCOME:** Canal de boas-vindas de {ctx.guild.name} definido como #{canal.name} por {ctx.author.name}")
-    await ctx.send(f"✅ Canal de boas-vindas e saída definido como {canal.mention}!")
+    await responder(ctx, f"✅ Canal de boas-vindas e saída definido como {canal.mention}!")
 
 @bot.slash_command(name="setwelcome", description="Define o canal de boas-vindas deste servidor (Apenas ADM)")
 @commands.has_permissions(administrator=True)
 async def slash_setwelcome(ctx: discord.ApplicationContext, canal: discord.TextChannel = None):
+    await ctx.defer()
     await setwelcome(ctx, canal)
 
 @bot.command()
@@ -339,10 +358,11 @@ async def status(ctx):
     embed.add_field(name="Tempo online", value=f"{dias}d {horas}h {minutos}m {segundos}s", inline=False)
     embed.add_field(name="Ping", value=f"{latencia}ms", inline=True)
     embed.add_field(name="Servidores", value=len(bot.guilds), inline=True)
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="status", description="Status técnico do bot")
 async def slash_status(ctx: discord.ApplicationContext):
+    await ctx.defer()
     await status(ctx)
 
 # ================== SOBRE ==================
@@ -358,10 +378,11 @@ async def sobre(ctx):
         color=0x7000FF
     )
     embed.set_footer(text="PTC://ABOUT")
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="sobre", description="Mostra informações sobre a Peteca")
 async def slash_sobre(ctx: discord.ApplicationContext):
+    await ctx.defer()
     await sobre(ctx)
 
 # ================== SERVIDOR & UTILITÁRIOS ==================
@@ -380,7 +401,8 @@ async def serverinfo(ctx):
     cargos = len(g.roles) - 1
 
     embed = discord.Embed(title=f"🌆 {g.name}", color=0x7000FF)
-    embed.set_thumbnail(url=g.icon.url if g.icon else discord.Embed.Empty)
+    if g.icon:
+        embed.set_thumbnail(url=g.icon.url)
     embed.add_field(name="👤 Dono", value=g.owner.mention if g.owner else "N/A", inline=True)
     embed.add_field(name="🆔 ID", value=f"`{g.id}`", inline=True)
     embed.add_field(name="📅 Criado em", value=criado_em, inline=True)
@@ -390,10 +412,11 @@ async def serverinfo(ctx):
     embed.add_field(name="🏷️ Cargos", value=f"**{cargos}**", inline=True)
     embed.add_field(name="🚀 Boost", value=f"Nível **{boost_level}** com **{boosts}** boosts", inline=True)
     embed.set_footer(text="LRR://SERVER_SCAN_COMPLETE")
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="serverinfo", description="Informações detalhadas do servidor")
 async def slash_serverinfo(ctx: discord.ApplicationContext):
+    await ctx.defer()
     await serverinfo(ctx)
 
 @bot.command()
@@ -411,10 +434,11 @@ async def userinfo(ctx, membro: discord.Member = None):
     embed.add_field(name="📅 Conta criada em", value=criado_em, inline=True)
     embed.add_field(name="➡️ Entrou no servidor em", value=entrou_em, inline=True)
     embed.set_footer(text="LRR://USER_SCAN_COMPLETE")
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="userinfo", description="Mostra informações detalhadas de um usuário")
 async def slash_userinfo(ctx: discord.ApplicationContext, membro: discord.Member = None):
+    await ctx.defer()
     await userinfo(ctx, membro)
 
 @bot.command()
@@ -423,10 +447,11 @@ async def avatar(ctx, membro: discord.Member = None):
     embed = discord.Embed(title=f"🖼️ Avatar de {membro.display_name}", color=0x7000FF)
     embed.set_image(url=membro.display_avatar.url)
     embed.set_footer(text=f"ID: {membro.id}")
-    await ctx.send(embed=embed)
+    await responder(ctx, embed=embed)
 
 @bot.slash_command(name="avatar", description="Mostra o avatar de um usuário em tamanho cheio")
 async def slash_avatar(ctx: discord.ApplicationContext, membro: discord.Member = None):
+    await ctx.defer()
     await avatar(ctx, membro)
 
 # ================== DIVERSÃO ==================
@@ -450,50 +475,119 @@ async def aura(ctx, alvo: discord.Member = None):
     else:
         msg = f"{intro}**{alvo.mention}** — decepcionante, mas previsível.\n> `AURA: {valor}%` {EMOJIS['rage']}"
 
-    await ctx.send(msg)
+    await responder(ctx, msg)
 
 @bot.slash_command(name="aura", description="Rola a aura de alguém (0% a 100%)")
 async def slash_aura(ctx: discord.ApplicationContext, alvo: discord.Member = None):
+    await ctx.defer()
     await aura(ctx, alvo)
 
-@bot.command()
-async def d20(ctx):
-    resultado = random.randint(1, 20)
+# ---------- ROLAGEM DE DADOS ----------
+DADOS = (2, 4, 6, 8, 10, 12, 20, 100)
+MAX_DADOS = 20
+USO_ROLL = (
+    "Use `!roll [quantidade]d[lados] [modificador]`. Ex.: `!roll 2d20 +4` ou `!roll d20 V+3`.\n"
+    f"Dados: {', '.join(f'd{d}' for d in DADOS)} (até {MAX_DADOS} por vez)."
+)
+PADRAO_DADO = re.compile(r"(\d{0,3})D(\d{1,3})")
+# Aceita: V, D, +X, -X, V+X, D-X... mas nunca dois bônus (+X-X) nem VD.
+PADRAO_MOD = re.compile(r"(?:(?P<tipo>[VD])(?P<bonus>[+-]\d{1,3})?|(?P<bonus2>[+-]\d{1,3})(?P<tipo2>[VD])?)?")
 
-    intro = f"🎲 O dado foi lançado. Peteca registrou o resultado.\n"
 
-    if resultado == 20:
-        msg = f"{intro}> **{resultado}**. Até ela se surpreendeu. {EMOJIS['aura']}"
-    elif resultado == 1:
-        msg = f"{intro}> **{resultado}**. Patético, {ctx.author.mention}. Ela já esperava. {EMOJIS['laugh']}"
-    elif resultado >= 15:
-        msg = f"{intro}> **{resultado}**. Aceitável. Não se acostume."
-    elif resultado >= 8:
-        msg = f"{intro}> **{resultado}**. Mediano, como tudo em você."
+def rolar(dado: str, modificador: str = "") -> str:
+    """Devolve o texto da rolagem. Levanta ValueError se o pedido for inválido."""
+    pedido = PADRAO_DADO.fullmatch(dado.strip().upper())
+    if not pedido:
+        raise ValueError(USO_ROLL)
+    quantidade, lados = int(pedido[1] or 1), int(pedido[2])
+    if lados not in DADOS or not 1 <= quantidade <= MAX_DADOS:
+        raise ValueError(USO_ROLL)
+
+    texto_mod = modificador.upper().replace(" ", "")
+    if texto_mod == "NORMAL":
+        texto_mod = ""
+    mod = PADRAO_MOD.fullmatch(texto_mod)
+    if not mod:
+        raise ValueError("Modificador inválido. Use `normal`, `V`, `D`, `+X`, `-X` ou algo como `V+3`.")
+    tipo = mod["tipo"] or mod["tipo2"]
+    bonus = int(mod["bonus"] or mod["bonus2"] or 0)
+    sinal = f"{bonus:+d}" if bonus else ""
+
+    if tipo:
+        if quantidade > 2:
+            raise ValueError("Vantagem e desvantagem usam sempre dois dados: use `d20 V` ou `d20 D`.")
+        a, b = random.randint(1, lados), random.randint(1, lados)
+        escolhido = max(a, b) if tipo == "V" else min(a, b)
+        nome = "Vantagem" if tipo == "V" else "Desvantagem"
+        if sinal:
+            nome += f" {sinal}"
+        texto = f"D{lados} ({nome}): {a} e {b}! (Resultado: {escolhido + bonus})"
+        if lados == 20 and escolhido in (1, 20):
+            texto += " Acerto crítico!" if escolhido == 20 else " Falha crítica!"
+        return texto
+
+    valores = [random.randint(1, lados) for _ in range(quantidade)]
+    if quantidade > 1:
+        lista = ", ".join(map(str, valores))
+        return f"{quantidade}D{lados}: {lista} ({sum(valores)}{sinal})"
+
+    valor = valores[0]
+    texto = f"1D{lados}{' ' + sinal if sinal else ''} deu {valor}"
+    if lados == 20 and valor in (1, 20):
+        texto += " foi um acerto crítico!" if valor == 20 else " foi uma falha crítica!"
     else:
-        msg = f"{intro}> **{resultado}**. Ela não está impressionada. {EMOJIS['rage']}"
+        texto += "."
+    if bonus:
+        texto += f" (Resultado: {valor + bonus})"
+    return texto
 
-    await ctx.send(msg)
 
-@bot.slash_command(name="d20", description="Rola um dado de 20 lados")
-async def slash_d20(ctx: discord.ApplicationContext):
-    await d20(ctx)
+@bot.command(name="roll")
+async def roll(ctx, dado: str = None, *, modificador: str = ""):
+    if not dado:
+        return await ctx.send(USO_ROLL)
+    try:
+        await ctx.send(rolar(dado, modificador))
+    except ValueError as erro:
+        await ctx.send(str(erro))
+
+
+@bot.slash_command(name="roll", description="Rola dados, com bônus, vantagem ou desvantagem")
+@discord.option("dado", str, description="Qual dado rolar", choices=[f"d{d}" for d in DADOS], required=True)
+@discord.option("quantidade", int, description="Quantos dados (padrão: 1)", min_value=1, max_value=MAX_DADOS, required=False, default=1)
+@discord.option("modificador", str, description="normal, V, D, +X, -X ou V+X", required=False, default="normal")
+async def slash_roll(ctx: discord.ApplicationContext, dado: str, quantidade: int, modificador: str):
+    try:
+        await ctx.respond(rolar(f"{quantidade}{dado}", modificador))
+    except ValueError as erro:
+        await ctx.respond(str(erro), ephemeral=True)
 
 # ================== AJUDA ==================
-@bot.command(name="ajuda")
-async def ajuda(ctx):
+def montar_ajuda():
     embed = discord.Embed(title="🤖 Central de Comando Peteca", color=0x7000FF)
     embed.add_field(name="🛡️ Moderação", value="`!kick`, `!ban`, `!unban [ID]`, `!clear [N]`, `!automod` (ADM)", inline=False)
     embed.add_field(name="⚙️ Config", value="`!prefixo` (ADM), `!setwelcome` (ADM), `!reacao` (ADM) — cargos por reação", inline=False)
     embed.add_field(name="🌆 Servidor", value="`!serverinfo`, `!userinfo [@user]`, `!avatar`", inline=True)
-    embed.add_field(name="🎲 Diversão", value="`!aura [@user]`, `!d20`", inline=True)
+    embed.add_field(name="🎲 Diversão", value="`!aura [@user]`, `!roll`", inline=True)
     embed.add_field(name="ℹ️ Outros", value="`!sobre`, `!status` — ping, tempo online e servidores", inline=True)
+    embed.add_field(name="🎲 Como usar o !roll", value=(
+        "`!roll 2d20 +4`: quantidade, dado e modificador (opcional)\n"
+        "Dados: d2, d4, d6, d8, d10, d12, d20, d100\n"
+        "Modificadores: `normal`, `V`, `D`, `+X`, `-X` ou `V+X`\n"
+        "`V` (vantagem): rola dois e fica o maior\n"
+        "`D` (desvantagem): rola dois e fica o menor"
+    ), inline=False)
     embed.set_footer(text="Peteca — Todos os comandos disponíveis também como /slash")
-    await ctx.send(embed=embed)
+    return embed
+
+@bot.command(name="ajuda")
+async def ajuda(ctx):
+    await ctx.send(embed=montar_ajuda())
 
 @bot.slash_command(name="ajuda", description="Painel de ajuda completo")
 async def slash_ajuda(ctx: discord.ApplicationContext):
-    await ajuda(ctx)
+    # respond() confirma a interação; só send() deixaria o /ajuda "sem resposta".
+    await ctx.respond(embed=montar_ajuda())
 
 # ================== CARGOS POR REAÇÃO ==================
 ARQUIVO_REACOES = os.getenv("REACTION_ROLES_PATH") or os.path.join(
@@ -1080,6 +1174,15 @@ async def on_command_error(ctx, error):
         await ctx.reply(f"Tá faltando coisa no comando! Use `!ajuda` pra ver como faz.")
     else:
         print(f"Erro ignorado: {error}")
+
+@bot.event
+async def on_application_command_error(ctx, error):
+    if isinstance(error, commands.MissingPermissions):
+        aviso = f"Você não tem permissão para usar este comando. {EMOJIS['rage']}"
+    else:
+        print(f"Erro no /{ctx.command.name}: {error}")
+        aviso = "Algo deu errado. Confira minhas permissões e tente de novo."
+    await ctx.respond(aviso, ephemeral=True)
 
 # ================== KEEP-ALIVE (FLASK) ==================
 # Servidor HTTP mínimo só pra dar sinal de vida pro monitor (UptimeRobot/etc)
