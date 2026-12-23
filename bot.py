@@ -485,6 +485,7 @@ async def slash_aura(ctx: discord.ApplicationContext, alvo: discord.Member = Non
 # ---------- ROLAGEM DE DADOS ----------
 DADOS = (2, 4, 6, 8, 10, 12, 20, 100)
 MAX_DADOS = 20
+DADOS_CRITICOS = (20, 100)  # 1 é falha, o maior número é acerto
 USO_ROLL = (
     "Use `!roll [quantidade]d[lados] [modificador]`. Ex.: `!roll 2d20 +4` ou `!roll d20 V+3`.\n"
     f"Dados: {', '.join(f'd{d}' for d in DADOS)} (até {MAX_DADOS} por vez)."
@@ -492,6 +493,16 @@ USO_ROLL = (
 PADRAO_DADO = re.compile(r"(\d{0,3})D(\d{1,3})")
 # Aceita: V, D, +X, -X, V+X, D-X... mas nunca dois bônus (+X-X) nem VD.
 PADRAO_MOD = re.compile(r"(?:(?P<tipo>[VD])(?P<bonus>[+-]\d{1,3})?|(?P<bonus2>[+-]\d{1,3})(?P<tipo2>[VD])?)?")
+
+
+def aviso_critico(lados: int, valores: list) -> str:
+    """Aviso de crítico para rolagens com vários dados ou com vantagem/desvantagem."""
+    if lados not in DADOS_CRITICOS:
+        return ""
+    aviso = " Acerto crítico!" if lados in valores else ""
+    if 1 in valores:
+        aviso += " Falha crítica!"
+    return aviso
 
 
 def rolar(dado: str, modificador: str = "") -> str:
@@ -522,19 +533,19 @@ def rolar(dado: str, modificador: str = "") -> str:
         if sinal:
             nome += f" {sinal}"
         texto = f"D{lados} ({nome}): {a} e {b}! (Resultado: {escolhido + bonus})"
-        if lados == 20 and escolhido in (1, 20):
-            texto += " Acerto crítico!" if escolhido == 20 else " Falha crítica!"
-        return texto
+        return texto + aviso_critico(lados, [escolhido])
 
     valores = [random.randint(1, lados) for _ in range(quantidade)]
+    marca = f" ({sinal})" if sinal else ""
     if quantidade > 1:
         lista = ", ".join(map(str, valores))
-        return f"{quantidade}D{lados}: {lista} ({sum(valores)}{sinal})"
+        return f"{quantidade}D{lados}{marca}: {lista} ({sum(valores)}{sinal})" + aviso_critico(lados, valores)
 
     valor = valores[0]
-    texto = f"1D{lados}{' ' + sinal if sinal else ''} deu {valor}"
-    if lados == 20 and valor in (1, 20):
-        texto += " foi um acerto crítico!" if valor == 20 else " foi uma falha crítica!"
+    texto = f"1D{lados}{marca} deu {valor}"
+    critico = lados in DADOS_CRITICOS and valor in (1, lados)
+    if critico:
+        texto += " foi um acerto crítico!" if valor == lados else " foi uma falha crítica!"
     else:
         texto += "."
     if bonus:
@@ -575,7 +586,8 @@ def montar_ajuda():
         "Dados: d2, d4, d6, d8, d10, d12, d20, d100\n"
         "Modificadores: `normal`, `V`, `D`, `+X`, `-X` ou `V+X`\n"
         "`V` (vantagem): rola dois e fica o maior\n"
-        "`D` (desvantagem): rola dois e fica o menor"
+        "`D` (desvantagem): rola dois e fica o menor\\n"
+        "Crítico só no d20 e d100: 1 é falha, o maior número é acerto"
     ), inline=False)
     embed.set_footer(text="Peteca — Todos os comandos disponíveis também como /slash")
     return embed
